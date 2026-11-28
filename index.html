@@ -74,7 +74,7 @@ html,body{height:100%;overflow:hidden}
 #menubar{position:fixed;top:0;left:0;right:0;z-index:46;height:calc(var(--mb-h) + var(--safe-t));padding:var(--safe-t) 10px 0;display:flex;align-items:center;gap:4px;font-size:13.5px;color:var(--text);background:var(--glass);-webkit-backdrop-filter:saturate(180%) blur(24px);backdrop-filter:saturate(180%) blur(24px);border-bottom:.5px solid var(--glass-line)}
 #menubar .mb-item{border:0;background:none;height:24px;padding:0 8px;border-radius:5px;display:flex;align-items:center;gap:5px;cursor:default;white-space:nowrap;font-size:13.5px}
 #menubar button.mb-item{cursor:pointer}
-#menubar button.mb-item:hover,#menubar button.mb-item.open{background:rgba(127,127,127,.22)}
+@media (hover:hover){#menubar button.mb-item:hover,#menubar button.mb-item.open{background:rgba(127,127,127,.22)}}
 #menubar .mb-item svg{width:16px;height:16px}
 #menubar .mb-app{font-weight:700}
 #menubar .sp{flex:1}
@@ -82,8 +82,8 @@ html,body{height:100%;overflow:hidden}
 .mb-menu{position:fixed;z-index:47;top:calc(var(--mb-h) + var(--safe-t) + 4px);right:8px;width:300px;max-width:calc(100% - 16px);background:var(--glass);-webkit-backdrop-filter:saturate(180%) blur(30px);backdrop-filter:saturate(180%) blur(30px);border-radius:12px;box-shadow:var(--win-shadow);padding:6px;opacity:0;transform:translateY(-6px);transition:opacity .18s,transform .18s;pointer-events:none}
 .mb-menu.show{opacity:1;transform:none;pointer-events:auto}
 .mb-menu .mi{display:flex;gap:10px;align-items:center;width:100%;border:0;background:none;text-align:left;padding:8px 10px;border-radius:8px;cursor:pointer;font-size:14px}
-.mb-menu .mi:hover{background:var(--accent);color:#fff}
-.mb-menu .mi:hover .muted{color:rgba(255,255,255,.8)}
+@media (hover:hover){.mb-menu .mi:hover{background:var(--accent);color:#fff}}
+@media (hover:hover){.mb-menu .mi:hover .muted{color:rgba(255,255,255,.8)}}
 .mb-menu .mi .main{flex:1;min-width:0}
 .mb-menu .hd{font-size:12px;font-weight:600;color:var(--muted);padding:6px 10px 2px}
 
@@ -130,7 +130,7 @@ html,body{height:100%;overflow:hidden}
 .lights .lc{background:#ff5f57}.lights .lm{background:#febc2e}.lights .lz{background:#28c840}
 .win:not(.focused) .lights button{background:var(--fill)}
 .lights button svg{width:8px;height:8px;opacity:0;transition:opacity .1s}
-.lights:hover button svg{opacity:1}
+@media (hover:hover){.lights:hover button svg{opacity:1}}
 .win-title{position:absolute;left:50%;transform:translateX(-50%);font-weight:600;font-size:14px;white-space:nowrap;max-width:50%;overflow:hidden;text-overflow:ellipsis;pointer-events:none}
 .win-actions{margin-left:auto;display:flex;gap:2px}
 .win-body{flex:1;overflow:auto;-webkit-overflow-scrolling:touch;overscroll-behavior:contain;padding:12px 18px 28px}
@@ -150,7 +150,7 @@ html,body{height:100%;overflow:hidden}
 .dock-app .lbl{display:none}
 .dock-app .badge{position:absolute;top:-4px;right:-4px;min-width:20px;height:20px;border-radius:10px;font-size:12px;font-weight:600;display:flex;align-items:center;justify-content:center;box-shadow:0 1px 3px rgba(0,0,0,.25)}
 .dock-app .tip{position:absolute;bottom:calc(100% + 14px);left:50%;transform:translateX(-50%);background:var(--glass);-webkit-backdrop-filter:blur(20px);backdrop-filter:blur(20px);color:var(--text);font-size:13px;padding:3px 10px;border-radius:6px;white-space:nowrap;opacity:0;pointer-events:none;transition:opacity .12s;box-shadow:0 2px 10px rgba(0,0,0,.15)}
-.dock-app:hover .tip{opacity:1}
+@media (hover:hover){.dock-app:hover .tip{opacity:1}}
 .dock-app.bounce .appicon{animation:bounce .6s var(--ease) 2}
 @keyframes bounce{0%,100%{transform:translateY(0)}40%{transform:translateY(-16px)}}
 .ic-red{background:linear-gradient(180deg,#ff6b5e,#e0342b)}.ic-blue{background:linear-gradient(180deg,#4aa8ff,#0a6cf0)}
@@ -847,6 +847,8 @@ const WM = {
   },
   focus(name){
     const w=this.wins[name]; if(!w || w.state!=='open') return;
+    /* แตะในหน้าต่างที่โฟกัสอยู่แล้ว: ห้ามแก้ DOM เลย (iOS จะยกเลิกการแตะ/การพิมพ์ถ้าหน้าจอเปลี่ยนตอนนิ้วแตะ) */
+    if(this.focused===name && current===name && w.el.style.zIndex==this.z && w.el.classList.contains('focused')) return;
     if(this.focused!==name || w.el.style.zIndex!=this.z){ w.el.style.zIndex=++this.z; }
     for(const o of Object.values(this.wins)) o.el.classList.toggle('focused',o===w);
     this.focused=name; current=name; updateMenubar(); renderDock();
@@ -889,9 +891,10 @@ let current=null;
 /* ---------- Dock ---------- */
 function renderDock(){
   const badge=n=>n==='home'?homeBadge:n==='stock'?stockBadge:0;
-  $('tabs').innerHTML = tabs.map((t,i)=>{ const w=WM.wins[t.name], b=badge(t.name);
+  const html = tabs.map((t,i)=>{ const w=WM.wins[t.name], b=badge(t.name);
     return `${t.name==='settings'?'<span class="dock-sep"></span>':''}<button class="dock-app ${w&&w.state!=='closed'?'running':''} ${w&&w.bounceUntil>Date.now()?'bounce':''} ${t.name===current?'active':''}" data-tab="${t.name}" aria-label="${esc(t.label)}">
       <span class="appicon ${t.color||'ic-orange'}">${t.icon}</span><span class="lbl">${esc(t.label)}</span><span class="run"></span>${b?`<span class="badge">${b>99?'99+':b}</span>`:''}<span class="tip">${esc(t.title||t.label)}</span></button>`; }).join('');
+  if(renderDock._last!==html){ renderDock._last=html; $('tabs').innerHTML=html; }  /* สร้างใหม่เฉพาะเมื่อเปลี่ยนจริง */
 }
 function renderTabbar(){ renderDock(); }
 $('tabs').addEventListener('click', e=>{ const b=e.target.closest('[data-tab]'); if(!b) return; const n=b.dataset.tab, w=WM.wins[n];
@@ -913,7 +916,7 @@ document.addEventListener('click', e=>{ if(e.target.closest('#exportCsv')) expor
 const TH_MONTHS_FULL=['มกราคม','กุมภาพันธ์','มีนาคม','เมษายน','พฤษภาคม','มิถุนายน','กรกฎาคม','สิงหาคม','กันยายน','ตุลาคม','พฤศจิกายน','ธันวาคม'];
 const TH_DAYS_S=['อา.','จ.','อ.','พ.','พฤ.','ศ.','ส.'];
 function updateMenubar(){
-  const a=current&&appOf(current); $('mbApp').textContent = a ? (a.title||a.label) : 'ระบบสโตร์';
+  const a=current&&appOf(current), t = a ? (a.title||a.label) : 'ระบบสโตร์'; if($('mbApp').textContent!==t) $('mbApp').textContent=t;
 }
 function tickClock(){
   const d=new Date(), hm=pad(d.getHours())+':'+pad(d.getMinutes());
@@ -934,7 +937,7 @@ function alertItems(){
           bk&&{t:'ถึงเวลาสำรองข้อมูล', s:lb?'ล่าสุด '+Math.floor((Date.now()-lb)/864e5)+' วันก่อน':'ยังไม่เคยสำรอง', ic:'ic-purple', icon:ICONS.download, go:'backup'}].filter(Boolean);
 }
 function renderMenubarAlerts(){ const n=alertItems().length; $('mbCount').innerHTML=n?`<span class="cnt">${n}</span>`:''; }
-function closeMenus(){ $('mbMenu').classList.remove('show'); $('mbBell').classList.remove('open'); }
+function closeMenus(){ if($('mbMenu').classList.contains('show')) $('mbMenu').classList.remove('show'); if($('mbBell').classList.contains('open')) $('mbBell').classList.remove('open'); }
 $('mbBell').addEventListener('click',e=>{ e.stopPropagation(); const m=$('mbMenu');
   if(m.classList.contains('show')){ closeMenus(); return; }
   const items=alertItems();
