@@ -899,7 +899,7 @@ addEventListener('resize',()=>{ for(const w of Object.values(WM.wins)) if(w.stat
 let current=null;
 /* ---------- Dock ---------- */
 function renderDock(){
-  const badge=n=>n==='home'?homeBadge:n==='stock'?stockBadge:0;
+  const badge=n=>{ if(n==='home') return homeBadge; if(n==='stock') return stockBadge; const t=tabs.find(x=>x.name===n); try{ return t&&t.badge?(+t.badge()||0):0; }catch(e){ return 0; } };
   const html = tabs.map((t,i)=>{ const w=WM.wins[t.name], b=badge(t.name);
     return `${t.name==='settings'?'<span class="dock-sep"></span>':''}<button class="dock-app ${w&&w.state!=='closed'?'running':''} ${w&&w.bounceUntil>Date.now()?'bounce':''} ${t.name===current?'active':''}" data-tab="${t.name}" aria-label="${esc(t.label)}">
       <span class="appicon ${t.color||'ic-orange'}">${t.icon}</span><span class="lbl">${esc(t.label)}</span><span class="run"></span>${b?`<span class="badge">${b>99?'99+':b}</span>`:''}<span class="tip">${esc(t.title||t.label)}</span></button>`; }).join('');
@@ -938,7 +938,10 @@ function tickClock(){
   if(tickClock._day && tickClock._day!==todayStr()) renderAll(); tickClock._day=todayStr();
 }
 $('mbApp').addEventListener('click',()=>WM.showDesktop());
-function alertItems(){
+/* จุดต่อส่วนขยาย: วิดเจ็ต การแจ้งเตือน ปลายทางของปุ่ม และตัวเลขบน Dock */
+const extWidgets=[], extAlerts=[], extGo={};
+function alertItems(){ return alertItemsBase().concat(...extAlerts.map(f=>{ try{ return (f()||[]).filter(Boolean); }catch(e){ console.error(e); return []; } })); }
+function alertItemsBase(){
   const active=db.lots.filter(l=>l.status!=='done'), st=active.map(statusOf);
   const exp=st.filter(s=>s.k==='expired').length, soon=st.filter(s=>s.k==='soon').length, low=db.products.filter(needsOrder).length;
   const lb=db.meta.lastBackup, bk=db.lots.length>0 && (!lb || Date.now()-lb>7*864e5);
@@ -960,6 +963,7 @@ function goTo(g){
   if(g==='lowstock'){ stk.filter='alert'; stk.q=''; stk.cat=''; syncStockControls(); renderStock(); WM.open('stock'); WM.scrollTop('stock'); }
   else if(g==='backup') doBackup();
   else if(g==='storagehelp') UI.alert('บันทึกข้อมูลไม่ได้', storageHelp());
+  else if(extGo[g]) extGo[g]();
   else WM.open(g);
 }
 
@@ -984,6 +988,7 @@ function renderDesktop(){
     html+=`<button class="widget" data-go="prices"><div class="wh"><span class="ico ic-orange">${ICONS.tag}</span>โปรโมชั่น</div>
       <div class="big">${pr.length}</div><div class="cap">${pr.length?'โปรที่ใช้อยู่วันนี้':'ไม่มีโปรที่ใช้อยู่'}</div>
       ${pr.length?`<ul class="wl">${pr.slice(0,3).map(p=>li(esc(p.name||'โปรโมชั่น'),p.endDate?'ถึง '+thShort(p.endDate):'')).join('')}</ul>`:''}</button>`; }
+  extWidgets.forEach(f=>{ try{ html+=f()||''; }catch(e){ console.error(e); } });
   html+=`<button class="widget" data-go="receive"><div class="wh"><span class="ico ic-blue">${ICONS.receive}</span>รับวันนี้</div>
       <div class="big">${today.length}</div><div class="cap">${today.length?'ล็อต · '+fmtNum(today.reduce((s,l)=>s+(+l.qty||0),0))+' ชิ้น':'แตะเพื่อรับสินค้า'}</div>
       ${today.length?`<ul class="wl">${today.slice(-3).reverse().map(l=>li(esc(l.name),qtyText(l))).join('')}</ul>`:''}</button>`;
@@ -1725,11 +1730,16 @@ window.StoreApp = {
   get db(){ return db; }, save, renderAll, uid, todayStr, thDate, thShort, esc, toast, fmtNum, daysLeft, addDays,
   upsertProduct:x=>upsertProduct(db,x), searchProducts, statusOf, ui:UI, icons:ICONS, showTab, openApp:n=>WM.open(n), scrollTop:n=>WM.scrollTop(n), spotlight:()=>Spot.open(),
   scan:opts=>Scanner.scan(opts), decodeBarcodeFile:f=>Scanner.decodeFile(f), findProduct, moveStock, setStock, stockState, openStock,
+  addWidget(fn){ extWidgets.push(fn); renderDesktop(); },
+  addAlerts(fn){ extAlerts.push(fn); renderMenubarAlerts(); },
+  addGo(name, fn){ extGo[name]=fn; },
+  refreshChrome(){ renderDesktop(); renderDock(); },
+  goTo:g=>goTo(g), isMobile:()=>isMobile(),
   addTab(name, label, sectionEl, render, opts={}){
     sectionEl.id='tab-'+name; sectionEl.classList.add('page'); sectionEl.dataset.title=opts.title||label;
     if(!sectionEl.querySelector('.large-title')){ const h=document.createElement('h1'); h.className='large-title'; h.textContent=opts.title||label; sectionEl.prepend(h); }
     $('main').appendChild(sectionEl);
-    tabs.splice(tabs.findIndex(t=>t.name==='settings'),0,{name, label:opts.short||label, title:opts.title||label, icon:opts.icon||ICONS.tag, color:opts.color||'ic-orange'});
+    tabs.splice(tabs.findIndex(t=>t.name==='settings'),0,{name, label:opts.short||label, title:opts.title||label, icon:opts.icon||ICONS.tag, color:opts.color||'ic-orange', badge:opts.badge});
     renderDock(); renderDesktop();
     if(render){ renderHooks.push(render); try{ render(); }catch(e){ console.error(e); } }
   }
@@ -2354,6 +2364,436 @@ if(/[?&]debug/.test(location.search)){ const box=document.createElement('div'); 
   A.addTab('prices', 'ราคา/โปรโมชั่น', sec, () => {
     if (!mounted) { mounted = true; window.PriceUI.mount(host); } else window.PriceUI.refresh();
   }, { short: 'ราคา', icon: A.icons && A.icons.tag, title: 'ราคา/โปรโมชั่น', color: 'ic-orange' });
+})();
+
+</script>
+<!-- ส่วนขยาย: ออเดอร์ลูกค้า -->
+<script>
+/* orders.js — ส่วนขยาย "ออเดอร์ลูกค้า" สำหรับ store.html (ออฟไลน์ ไม่ส่งข้อมูลออกนอกเครื่อง)
+ *
+ * ข้อมูลเก็บใน StoreApp.db (สำรอง/กู้คืนไปพร้อมแอปหลัก)
+ * db.orders: [{
+ *   id, no (เลขออเดอร์เรียงต่อกัน), customerId, customer:{name, phone},
+ *   items:[{id, productId|null, name, qty, unit, note}],
+ *   pickupDate 'YYYY-MM-DD', pickupTime 'HH:MM'|'' , pickupTimeEnd 'HH:MM'|'',
+ *   payment 'cash'|'credit'|'transfer', paid:boolean,
+ *   status 'pending' (รอจัด) | 'packed' (จัดแล้ว) | 'picked' (รับแล้ว) | 'cancelled',
+ *   location '' (เช่น ห้องเย็น 1), note,
+ *   rescheduled: จำนวนครั้งที่เลื่อน, history:[{at, action, text}],
+ *   stockDeducted:false  (เผื่อข้อ 5 ตัดสต็อกตอนลูกค้ารับ),
+ *   createdAt, updatedAt, packedAt, pickedAt
+ * }]
+ * db.customers: [{id, name, phone, note, createdAt}]  (เผื่อดูประวัติลูกค้าประจำ)
+ * db.orderSettings: {locations:[...], units:[...], remindMin:30, nextNo:1}
+ */
+(function () {
+  'use strict';
+  const A = window.StoreApp;
+  if (!A) { console.warn('orders.js: ไม่พบ StoreApp'); return; }
+  const UI = A.ui, esc = A.esc;
+
+  const ICON = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="5" y="4" width="14" height="17" rx="2"/><path d="M9 4V3h6v1"/><path d="M9 10h6M9 14h6M9 18h3"/></svg>';
+  const ST = {
+    pending:   { t: 'รอจัด',   cls: 'amber' },
+    packed:    { t: 'จัดแล้ว', cls: 'blue' },
+    picked:    { t: 'รับแล้ว', cls: 'green' },
+    cancelled: { t: 'ยกเลิก',  cls: 'gray' },
+  };
+  const PAY = { cash: 'เงินสด', credit: 'เครดิต', transfer: 'โอน' };
+  const DEF_UNITS = ['กก.', 'ชิ้น', 'หิ้ว', 'แพ็ค', 'ถุง', 'ตัว', 'กล่อง'];
+  const DEF_LOC = ['ห้องเย็น 1', 'ห้องเย็น 2', 'ห้องเย็น 3', 'หน้าร้าน'];
+
+  /* ---------- ข้อมูล ---------- */
+  function ensure() {
+    const db = A.db;
+    if (!Array.isArray(db.orders)) db.orders = [];
+    if (!Array.isArray(db.customers)) db.customers = [];
+    db.orderSettings = Object.assign({ locations: DEF_LOC.slice(), units: DEF_UNITS.slice(), remindMin: 30, nextNo: 1 }, db.orderSettings || {});
+    return db;
+  }
+  const now = () => new Date().toISOString();
+  const pad = n => String(n).padStart(2, '0');
+  const nowHM = () => { const d = new Date(); return pad(d.getHours()) + ':' + pad(d.getMinutes()); };
+  const num = v => { const n = parseFloat(String(v).replace(/,/g, '')); return isFinite(n) ? n : 0; };
+  const fmtQ = n => (Math.round(n * 100) / 100).toLocaleString('th-TH');
+  const dayName = s => { const t = A.todayStr(); if (s === t) return 'วันนี้'; if (s === A.addDays(t, 1)) return 'พรุ่งนี้'; if (s === A.addDays(t, -1)) return 'เมื่อวาน'; return ['อา.', 'จ.', 'อ.', 'พ.', 'พฤ.', 'ศ.', 'ส.'][new Date(s + 'T00:00').getDay()] + ' ' + A.thShort(s); };
+  const timeText = o => o.pickupTime ? (o.pickupTime + (o.pickupTimeEnd ? '–' + o.pickupTimeEnd : '')) : 'ไม่ระบุเวลา';
+  const itemsText = o => o.items.map(i => i.name + ' ' + fmtQ(i.qty) + ' ' + (i.unit || '')).join(', ');
+  const isOpen = o => o.status === 'pending' || o.status === 'packed';
+  const overdue = o => isOpen(o) && o.pickupDate < A.todayStr();
+  const sortKey = o => o.pickupDate + ' ' + (o.pickupTime || '99:99') + ' ' + pad(o.no || 0);
+
+  function upsertCustomer(name, phone) {
+    const db = ensure(); name = name.trim(); phone = (phone || '').replace(/[^\d+]/g, '');
+    let c = (phone && db.customers.find(x => x.phone === phone)) || db.customers.find(x => x.name === name && (!x.phone || !phone || x.phone === phone));
+    if (!c) { c = { id: A.uid(), name, phone, note: '', createdAt: now() }; db.customers.push(c); }
+    else { if (name) c.name = name; if (phone) c.phone = phone; }
+    return c;
+  }
+  function log(o, action, text) { (o.history = o.history || []).push({ at: now(), action, text }); o.updatedAt = now(); }
+  function ordersOn(day) { return ensure().orders.filter(o => o.pickupDate === day && o.status !== 'cancelled').sort((a, b) => sortKey(a).localeCompare(sortKey(b))); }
+
+  /* รวมของที่ต้องเตรียมต่อวัน: แยกตามชื่อสินค้า + หน่วย */
+  function prepSummary(day) {
+    const m = new Map();
+    for (const o of ordersOn(day)) for (const it of o.items) {
+      const k = it.name.trim().toLowerCase() + '|' + (it.unit || '');
+      const r = m.get(k) || { name: it.name.trim(), unit: it.unit || '', total: 0, todo: 0, orders: 0 };
+      r.total += num(it.qty); r.orders++;
+      if (o.status === 'pending') r.todo += num(it.qty);
+      m.set(k, r);
+    }
+    return [...m.values()].sort((a, b) => b.total - a.total || a.name.localeCompare(b.name, 'th'));
+  }
+
+  /* ---------- สถานะของหน้าจอ ---------- */
+  const S = { view: 'today', day: A.todayStr(), month: A.todayStr().slice(0, 7), q: '', filter: 'open' };
+
+  /* ---------- หน้าจอหลัก ---------- */
+  const sec = document.createElement('section');
+  sec.innerHTML = `<h1 class="large-title">ออเดอร์</h1>
+    <p class="subtitle">ออเดอร์ลูกค้า นัดรับ และของที่ต้องเตรียม</p>
+    <button type="button" class="btn" data-od="new" style="width:100%;margin-bottom:16px">+ ออเดอร์ใหม่</button>
+    <div class="segmented" data-od-seg>
+      <button type="button" data-v="today">วันนี้</button><button type="button" data-v="tomorrow">พรุ่งนี้</button>
+      <button type="button" data-v="cal">ปฏิทิน</button><button type="button" data-v="all">ทั้งหมด</button></div>
+    <div data-od-body></div>`;
+  const body = sec.querySelector('[data-od-body]');
+
+  function row(o) {
+    const st = ST[o.status] || ST.pending;
+    const pills = [`<span class="pill ${st.cls}">${st.t}</span>`];
+    if (overdue(o)) pills.unshift('<span class="pill red">เลยนัด</span>');
+    if (o.rescheduled && isOpen(o)) pills.push('<span class="pill gray">เลื่อนแล้ว</span>');
+    const sub = [esc(itemsText(o))];
+    const meta = [PAY[o.payment] || '', o.status === 'packed' && o.location ? '📍 ' + esc(o.location) : '', o.customer.phone ? esc(o.customer.phone) : ''].filter(Boolean).join(' · ');
+    return `<button class="li tap od-row" data-oid="${o.id}">
+      <div class="od-time"><b>${esc(o.pickupTime || '—')}</b>${o.pickupTimeEnd ? `<span>${esc(o.pickupTimeEnd)}</span>` : ''}</div>
+      <div class="main"><div class="t">${esc(o.customer.name || 'ไม่ระบุชื่อ')} <span class="od-no">#${o.no}</span></div>
+        <div class="s od-items">${sub.join('')}</div>${meta ? `<div class="s">${meta}</div>` : ''}</div>
+      <div class="od-pills">${pills.join('')}</div></button>`;
+  }
+
+  function dayBlock(day) {
+    const list = ordersOn(day), t = A.todayStr();
+    const cnt = k => list.filter(o => o.status === k).length;
+    let h = `<div class="stats od-stats">
+      <button class="stat" type="button" data-odf="pending"><div class="n amber-t">${cnt('pending')}</div><div class="k">รอจัด</div></button>
+      <button class="stat" type="button" data-odf="packed"><div class="n" style="color:var(--accent)">${cnt('packed')}</div><div class="k">จัดแล้ว รอรับ</div></button>
+      <button class="stat" type="button" data-odf="picked"><div class="n green-t">${cnt('picked')}</div><div class="k">รับแล้ว</div></button></div>`;
+    if (day === t) {
+      const late = ensure().orders.filter(overdue).sort((a, b) => sortKey(a).localeCompare(sortKey(b)));
+      if (late.length) h += `<div class="section-h" style="color:var(--red)">เลยนัดยังไม่มารับ ${late.length} ออเดอร์</div><div class="list">${late.map(row).join('')}</div>`;
+    }
+    h += `<div class="section-h">นัดรับ ${dayName(day)} · ${A.thDate(day)}</div>`;
+    h += list.length ? `<div class="list">${list.map(row).join('')}</div>` : `<div class="list"><div class="empty">${ICON}ยังไม่มีออเดอร์นัดรับวันนี้</div></div>`;
+    const prep = prepSummary(day);
+    if (prep.length) {
+      h += `<div class="section-h">ของที่ต้องเตรียม ${dayName(day)}</div><div class="list">` + prep.map(r =>
+        `<div class="li"><div class="main"><div class="t">${esc(r.name)}</div><div class="s">${r.orders} ออเดอร์${r.todo && r.todo !== r.total ? ' · ยังไม่จัด ' + fmtQ(r.todo) + ' ' + esc(r.unit) : r.todo ? ' · ยังไม่จัด' : ' · จัดครบแล้ว'}</div></div>
+          <div class="od-total">${fmtQ(r.total)} <small>${esc(r.unit)}</small></div></div>`).join('') + `</div>
+        <div class="row" style="margin:-12px 0 22px"><button type="button" class="btn gray small" data-od="copyprep" data-day="${day}">คัดลอกสรุปไปส่งในกลุ่ม</button></div>`;
+    }
+    return h;
+  }
+
+  function calBlock() {
+    const [y, m] = S.month.split('-').map(Number), first = new Date(y, m - 1, 1), days = new Date(y, m, 0).getDate();
+    const t = A.todayStr(), all = ensure().orders.filter(o => o.status !== 'cancelled');
+    const per = {}; all.forEach(o => { const k = o.pickupDate; (per[k] = per[k] || { n: 0, open: 0, late: 0 }); per[k].n++; if (isOpen(o)) per[k].open++; if (overdue(o)) per[k].late++; });
+    const TM = ['มกราคม', 'กุมภาพันธ์', 'มีนาคม', 'เมษายน', 'พฤษภาคม', 'มิถุนายน', 'กรกฎาคม', 'สิงหาคม', 'กันยายน', 'ตุลาคม', 'พฤศจิกายน', 'ธันวาคม'];
+    let cells = '';
+    for (let i = 0; i < first.getDay(); i++) cells += '<span></span>';
+    for (let d = 1; d <= days; d++) {
+      const k = S.month + '-' + pad(d), p = per[k];
+      cells += `<button type="button" class="od-day ${k === t ? 'today' : ''} ${k === S.day ? 'sel' : ''}" data-day="${k}"><span>${d}</span>${p ? `<i class="${p.late ? 'late' : p.open ? 'open' : 'done'}">${p.n}</i>` : ''}</button>`;
+    }
+    return `<div class="list od-cal"><div class="od-cal-h"><button type="button" class="nav-btn" data-mon="-1" aria-label="เดือนก่อน">‹</button>
+        <b>${TM[m - 1]} ${y + 543}</b><button type="button" class="nav-btn" data-mon="1" aria-label="เดือนถัดไป">›</button></div>
+      <div class="od-grid od-wd">${['อา', 'จ', 'อ', 'พ', 'พฤ', 'ศ', 'ส'].map(x => `<span>${x}</span>`).join('')}</div>
+      <div class="od-grid">${cells}</div></div>` + dayBlock(S.day);
+  }
+
+  function allBlock() {
+    return `<div class="search" style="margin-bottom:10px"><input type="search" data-odq placeholder="ค้นหาชื่อลูกค้า เบอร์ สินค้า เลขออเดอร์" value="${esc(S.q)}"></div>
+      <div class="chips" style="margin-bottom:14px">${[['open', 'ยังไม่รับ'], ['pending', 'รอจัด'], ['packed', 'จัดแล้ว'], ['picked', 'รับแล้ว'], ['cancelled', 'ยกเลิก'], ['every', 'ทั้งหมด']].map(([k, t]) =>
+        `<button type="button" class="chip ${S.filter === k ? 'on' : ''}" data-odfilter="${k}">${t}</button>`).join('')}</div><div data-od-results>${allResults()}</div>`;
+  }
+  function allResults() {
+    const q = S.q.trim().toLowerCase();
+    let list = ensure().orders.slice();
+    if (S.filter === 'open') list = list.filter(isOpen);
+    else if (S.filter !== 'every') list = list.filter(o => o.status === S.filter);
+    if (q) list = list.filter(o => (o.customer.name + ' ' + o.customer.phone + ' ' + itemsText(o) + ' ' + (o.note || '') + ' #' + o.no).toLowerCase().includes(q));
+    list.sort((a, b) => S.filter === 'open' ? sortKey(a).localeCompare(sortKey(b)) : sortKey(b).localeCompare(sortKey(a)));
+    const groups = {}; list.slice(0, 300).forEach(o => (groups[o.pickupDate] = groups[o.pickupDate] || []).push(o));
+    return (list.length ? Object.entries(groups).map(([d, os]) => `<div class="section-h">${dayName(d)} · ${A.thDate(d)}</div><div class="list">${os.map(row).join('')}</div>`).join('')
+        : `<div class="list"><div class="empty">${ICON}ไม่พบออเดอร์</div></div>`);
+  }
+
+  function render() {
+    ensure();
+    // ไม่วาดใหม่ระหว่างพิมพ์ค้นหาในหน้านี้ (กันเคอร์เซอร์หลุด)
+    const a = document.activeElement;
+    if (a && sec.contains(a) && a.matches('input')) return;
+    sec.querySelectorAll('[data-od-seg] button').forEach(b => b.classList.toggle('on', b.dataset.v === S.view));
+    const t = A.todayStr();
+    body.innerHTML = S.view === 'today' ? dayBlock(t) : S.view === 'tomorrow' ? dayBlock(A.addDays(t, 1)) : S.view === 'cal' ? calBlock() : allBlock();
+  }
+  function refresh() { render(); A.refreshChrome && A.refreshChrome(); }
+
+  sec.addEventListener('click', e => {
+    const b = e.target.closest('button'); if (!b || !sec.contains(b)) return;
+    if (b.dataset.od === 'new') return editOrder(null);
+    if (b.dataset.od === 'copyprep') return copyText(prepText(b.dataset.day), 'คัดลอกสรุปแล้ว');
+    if (b.closest('[data-od-seg]')) { S.view = b.dataset.v; if (S.view === 'cal') S.day = S.day || t0(); return render(); }
+    if (b.dataset.oid) return orderActions(b.dataset.oid);
+    if (b.dataset.day && b.classList.contains('od-day')) { S.day = b.dataset.day; return render(); }
+    if (b.dataset.mon) { const [y, m] = S.month.split('-').map(Number), d = new Date(y, m - 1 + (+b.dataset.mon), 1); S.month = d.getFullYear() + '-' + pad(d.getMonth() + 1); return render(); }
+    if (b.dataset.odfilter) { S.filter = b.dataset.odfilter; return render(); }
+    if (b.dataset.odf) { S.view = 'all'; S.filter = b.dataset.odf; return render(); }
+  });
+  // ค้นหา: วาดใหม่เฉพาะผลลัพธ์ ช่องพิมพ์ไม่ถูกแตะ (คีย์บอร์ดไม่หุบ)
+  sec.addEventListener('input', e => { if (e.target.matches('[data-odq]')) { S.q = e.target.value; clearTimeout(S._t); S._t = setTimeout(() => { const r = sec.querySelector('[data-od-results]'); if (r) r.innerHTML = allResults(); }, 200); } });
+  const t0 = () => A.todayStr();
+
+  /* ---------- คัดลอกข้อความ (ส่ง LINE) ---------- */
+  function copyText(text, okMsg) {
+    const done = () => UI.toast(okMsg || 'คัดลอกแล้ว');
+    if (navigator.clipboard && navigator.clipboard.writeText) navigator.clipboard.writeText(text).then(done, () => fallback());
+    else fallback();
+    function fallback() {
+      const ta = document.createElement('textarea'); ta.value = text; ta.setAttribute('readonly', ''); ta.style.cssText = 'position:fixed;top:0;left:0;opacity:0';
+      document.body.appendChild(ta); ta.select(); ta.setSelectionRange(0, text.length);
+      let ok = false; try { ok = document.execCommand('copy'); } catch (x) {}
+      ta.remove(); ok ? done() : UI.alert('คัดลอกไม่ได้', text);
+    }
+  }
+  function orderText(o) {
+    return `ออเดอร์ #${o.no} ${o.customer.name}${o.customer.phone ? ' ' + o.customer.phone : ''}\n` +
+      o.items.map(i => `- ${i.name} ${fmtQ(i.qty)} ${i.unit || ''}${i.note ? ' (' + i.note + ')' : ''}`).join('\n') +
+      `\nรับ ${dayName(o.pickupDate)} ${A.thDate(o.pickupDate)} ${o.pickupTime ? 'เวลา ' + timeText(o) : ''}\n${PAY[o.payment] || ''}${o.paid ? ' (จ่ายแล้ว)' : ''}` +
+      (o.status === 'packed' && o.location ? `\nจัดแล้ว อยู่ ${o.location}` : '') + (o.note ? `\nหมายเหตุ: ${o.note}` : '');
+  }
+  function prepText(day) {
+    return `ของที่ต้องเตรียม ${dayName(day)} ${A.thDate(day)}\n` + prepSummary(day).map(r => `- ${r.name} ${fmtQ(r.total)} ${r.unit} (${r.orders} ออเดอร์)`).join('\n');
+  }
+
+  /* ---------- เมนูของแต่ละออเดอร์ ---------- */
+  function orderActions(id) {
+    const o = ensure().orders.find(x => x.id === id); if (!o) return;
+    const acts = [];
+    if (o.status === 'pending') acts.push({ label: 'จัดเสร็จแล้ว (เลือกที่เก็บ)', style: 'bold', onClick: () => packOrder(o) });
+    if (isOpen(o)) acts.push({ label: 'ลูกค้ารับแล้ว', style: o.status === 'packed' ? 'bold' : '', onClick: () => setStatus(o, 'picked') });
+    if (o.status === 'packed') acts.push({ label: 'ย้ายที่เก็บ', onClick: () => packOrder(o) });
+    if (isOpen(o)) acts.push({ label: 'เลื่อนนัด', onClick: () => reschedule(o) });
+    acts.push({ label: 'ดู / แก้ไขออเดอร์', onClick: () => editOrder(o) });
+    acts.push({ label: 'คัดลอกข้อความออเดอร์', onClick: () => copyText(orderText(o)) });
+    if (o.customer.phone) acts.push({ label: 'โทรหา ' + o.customer.phone, onClick: () => { location.href = 'tel:' + o.customer.phone; } });
+    if (!isOpen(o)) acts.push({ label: 'กลับเป็นรอจัด', onClick: () => setStatus(o, 'pending') });
+    if (o.status !== 'cancelled') acts.push({ label: 'ยกเลิกออเดอร์', style: 'danger', onClick: async () => { if (await UI.confirm('ยกเลิกออเดอร์ #' + o.no + '?', o.customer.name, { ok: 'ยกเลิกออเดอร์', cancel: 'ไม่', danger: true })) setStatus(o, 'cancelled'); } });
+    else acts.push({ label: 'ลบออเดอร์ถาวร', style: 'danger', onClick: async () => { if (await UI.confirm('ลบออเดอร์ #' + o.no + ' ถาวร?', 'ลบแล้วกู้คืนไม่ได้', { ok: 'ลบ', danger: true })) { const db = ensure(); db.orders = db.orders.filter(x => x !== o); A.save(); refresh(); UI.toast('ลบแล้ว'); } } });
+    const st = ST[o.status];
+    UI.sheet({ title: `#${o.no} ${o.customer.name} · ${st.t}`, message: `${itemsText(o)}\nรับ ${dayName(o.pickupDate)} ${timeText(o)}${o.location && o.status === 'packed' ? ' · ' + o.location : ''}`, actions: acts });
+  }
+  function setStatus(o, st) {
+    const prev = o.status; if (prev === st) return;
+    o.status = st;
+    if (st === 'picked') o.pickedAt = now();
+    if (st === 'packed') o.packedAt = now();
+    log(o, 'status', ST[prev].t + ' → ' + ST[st].t);
+    A.save(); refresh(); UI.toast('#' + o.no + ' ' + ST[st].t);
+  }
+  function packOrder(o) {
+    const locs = ensure().orderSettings.locations;
+    const p = UI.panel({ title: 'เก็บไว้ที่ไหน', doneLabel: 'บันทึก', body: `<div class="form"><div class="field"><label for="odLoc">ที่เก็บ</label><input id="odLoc" value="${esc(o.location || '')}" placeholder="เช่น ห้องเย็น 1">
+        <div class="chips" style="margin-top:8px">${locs.map(l => `<button type="button" class="chip" data-loc="${esc(l)}">${esc(l)}</button>`).join('')}</div></div></div>
+        <p class="section-f">ชื่อที่เก็บใหม่จะถูกจำไว้ให้เลือกครั้งหน้า</p>`,
+      onDone: el => {
+        const loc = el.querySelector('#odLoc').value.trim(); o.location = loc;
+        if (loc && !locs.includes(loc)) locs.push(loc);
+        if (o.status !== 'packed') setStatus(o, 'packed'); else { log(o, 'location', 'ย้ายไป ' + (loc || '-')); A.save(); refresh(); UI.toast('บันทึกที่เก็บแล้ว'); }
+      } });
+    p.el.addEventListener('click', e => { const c = e.target.closest('[data-loc]'); if (c) p.el.querySelector('#odLoc').value = c.dataset.loc; });
+  }
+  function reschedule(o) {
+    const t = A.todayStr();
+    const p = UI.panel({ title: 'เลื่อนนัดรับ', doneLabel: 'บันทึก', body: `<div class="form">
+        <div class="field"><label for="rsDate">วันรับใหม่</label><input id="rsDate" type="date" value="${o.pickupDate < t ? t : o.pickupDate}">
+          <div class="chips" style="margin-top:8px">${[0, 1, 2, 3, 7].map(n => `<button type="button" class="chip" data-rs="${A.addDays(t, n)}">${n === 0 ? 'วันนี้' : n === 1 ? 'พรุ่งนี้' : '+' + n + ' วัน'}</button>`).join('')}</div></div>
+        <div class="field split"><div><label for="rsTime">เวลา</label><input id="rsTime" type="time" value="${esc(o.pickupTime || '')}"></div><div><label for="rsTimeEnd">ถึง</label><input id="rsTimeEnd" type="time" value="${esc(o.pickupTimeEnd || '')}"></div></div>
+        <div class="field"><label for="rsNote">เหตุผล (ถ้ามี)</label><input id="rsNote" placeholder="เช่น ลูกค้าขอเลื่อน"></div></div>
+        ${o.status === 'packed' ? `<p class="section-f">ของจัดแล้ว อยู่ที่ ${esc(o.location || 'ไม่ระบุ')} · สถานะยังเป็น "จัดแล้ว"</p>` : ''}`,
+      onDone: el => {
+        const d = el.querySelector('#rsDate').value; if (!d) { UI.toast('เลือกวันรับใหม่', 'warn'); return false; }
+        const old = dayName(o.pickupDate) + ' ' + timeText(o);
+        o.pickupDate = d; o.pickupTime = el.querySelector('#rsTime').value; o.pickupTimeEnd = el.querySelector('#rsTimeEnd').value;
+        o.rescheduled = (o.rescheduled || 0) + 1; o.reminded = '';
+        const note = el.querySelector('#rsNote').value.trim();
+        log(o, 'reschedule', 'เลื่อนจาก ' + old + ' เป็น ' + dayName(d) + ' ' + timeText(o) + (note ? ' (' + note + ')' : ''));
+        A.save(); refresh(); UI.toast('เลื่อนเป็น ' + dayName(d));
+      } });
+    p.el.addEventListener('click', e => { const c = e.target.closest('[data-rs]'); if (c) p.el.querySelector('#rsDate').value = c.dataset.rs; });
+  }
+
+  /* ---------- ฟอร์มออเดอร์ (ใหม่ / แก้ไข) ---------- */
+  function editOrder(o) {
+    const db = ensure(), t = A.todayStr(), isNew = !o;
+    const d = o ? JSON.parse(JSON.stringify(o)) : { customer: { name: '', phone: '' }, items: [{ name: '', qty: '', unit: 'กก.' }], pickupDate: A.addDays(t, 1), pickupTime: '', pickupTimeEnd: '', payment: 'cash', paid: false, note: '' };
+    const custNames = [...new Set(db.customers.map(c => c.name).filter(Boolean))].slice(0, 300);
+    const itemNames = [...new Set(db.orders.flatMap(x => x.items.map(i => i.name)).filter(Boolean))].slice(-300);
+    const units = db.orderSettings.units;
+    const itemRow = (it, i) => `<div class="od-item" data-i="${i}">
+        <input class="od-iname" list="odItemList" placeholder="สินค้า" value="${esc(it.name || '')}" aria-label="สินค้า">
+        <input class="od-iqty" type="text" inputmode="decimal" placeholder="จำนวน" value="${it.qty === '' || it.qty == null ? '' : esc(it.qty)}" aria-label="จำนวน">
+        <input class="od-iunit" list="odUnitList" placeholder="หน่วย" value="${esc(it.unit || '')}" aria-label="หน่วย">
+        <button type="button" class="od-idel" data-del="${i}" aria-label="ลบรายการ">✕</button></div>`;
+    const html = `
+      <datalist id="odCustList">${custNames.map(n => `<option value="${esc(n)}">`).join('')}</datalist>
+      <datalist id="odItemList">${itemNames.map(n => `<option value="${esc(n)}">`).join('')}</datalist>
+      <datalist id="odUnitList">${units.map(n => `<option value="${esc(n)}">`).join('')}</datalist>
+      <div class="section-h">ลูกค้า</div>
+      <div class="form"><div class="field"><label for="odName">ชื่อลูกค้า</label><input id="odName" list="odCustList" autocomplete="off" placeholder="เช่น ร้านป้าแดง" value="${esc(d.customer.name)}"></div>
+        <div class="field"><label for="odPhone">เบอร์โทร</label><input id="odPhone" type="tel" inputmode="tel" placeholder="ไม่ระบุ" value="${esc(d.customer.phone || '')}"></div></div>
+      <div class="section-h">สินค้า</div>
+      <div class="form od-items-box"><div data-items>${d.items.map(itemRow).join('')}</div>
+        <div class="field"><button type="button" class="btn gray small" data-additem>+ เพิ่มรายการ</button></div></div>
+      <div class="section-h">นัดรับ</div>
+      <div class="form"><div class="field"><label for="odDate">วันรับ</label><input id="odDate" type="date" value="${esc(d.pickupDate)}">
+          <div class="chips" style="margin-top:8px">${[0, 1, 2].map(n => `<button type="button" class="chip" data-pd="${A.addDays(t, n)}">${['วันนี้', 'พรุ่งนี้', 'มะรืน'][n]}</button>`).join('')}</div></div>
+        <div class="field split"><div><label for="odTime">เวลา</label><input id="odTime" type="time" value="${esc(d.pickupTime || '')}"></div>
+          <div><label for="odTimeEnd">ถึง (ถ้ามี)</label><input id="odTimeEnd" type="time" value="${esc(d.pickupTimeEnd || '')}"></div></div></div>
+      <div class="section-h">การจ่ายเงิน</div>
+      <div class="form"><div class="field"><div class="segmented" data-pay style="margin:4px 0 6px">${Object.entries(PAY).map(([k, v]) => `<button type="button" data-v="${k}" class="${d.payment === k ? 'on' : ''}">${v}</button>`).join('')}</div>
+        <label class="od-check"><input type="checkbox" id="odPaid" ${d.paid ? 'checked' : ''}> จ่ายแล้ว</label></div>
+        <div class="field"><label for="odNote">หมายเหตุ</label><input id="odNote" placeholder="เช่น หั่นชิ้นเล็ก ใส่ถุงแยก" value="${esc(d.note || '')}"></div></div>
+      ${o && o.history && o.history.length ? `<div class="section-h">ประวัติ</div><div class="list">${o.history.slice().reverse().map(h => `<div class="li"><div class="main"><div class="s" style="color:var(--text)">${esc(h.text)}</div><div class="s">${new Date(h.at).toLocaleString('th-TH', { dateStyle: 'medium', timeStyle: 'short' })}</div></div></div>`).join('')}</div>` : ''}`;
+
+    const p = UI.panel({ title: isNew ? 'ออเดอร์ใหม่' : 'ออเดอร์ #' + o.no, doneLabel: 'บันทึก', body: html, onDone: el => save(el) });
+    const el = p.el, box = el.querySelector('[data-items]');
+    const readItems = () => [...box.querySelectorAll('.od-item')].map(r => ({ name: r.querySelector('.od-iname').value.trim(), qty: r.querySelector('.od-iqty').value.trim(), unit: r.querySelector('.od-iunit').value.trim() }));
+    el.addEventListener('click', e => {
+      const b = e.target.closest('button'); if (!b) return;
+      if (b.hasAttribute('data-additem')) { const items = readItems(); items.push({ name: '', qty: '', unit: (items[items.length - 1] || {}).unit || 'กก.' }); box.innerHTML = items.map(itemRow).join(''); box.lastElementChild.querySelector('.od-iname').focus(); }
+      else if (b.dataset.del != null) { const items = readItems(); items.splice(+b.dataset.del, 1); if (!items.length) items.push({ name: '', qty: '', unit: 'กก.' }); box.innerHTML = items.map(itemRow).join(''); }
+      else if (b.dataset.pd) el.querySelector('#odDate').value = b.dataset.pd;
+      else if (b.closest('[data-pay]')) { el.querySelectorAll('[data-pay] button').forEach(x => x.classList.toggle('on', x === b)); }
+    });
+    // เลือกลูกค้าเดิม: เติมเบอร์ให้
+    el.querySelector('#odName').addEventListener('change', e => { const c = db.customers.find(x => x.name === e.target.value.trim()); const ph = el.querySelector('#odPhone'); if (c && c.phone && !ph.value) ph.value = c.phone; });
+    if (isNew) setTimeout(() => { if (!A.isMobile || !A.isMobile()) el.querySelector('#odName').focus(); }, 350);
+
+    function save(el) {
+      const name = el.querySelector('#odName').value.trim(), phone = el.querySelector('#odPhone').value.trim();
+      const items = readItems().filter(i => i.name || i.qty);
+      if (!name) { UI.toast('ใส่ชื่อลูกค้า', 'warn'); el.querySelector('#odName').focus(); return false; }
+      if (!items.length) { UI.toast('ใส่สินค้าอย่างน้อย 1 รายการ', 'warn'); return false; }
+      const bad = items.find(i => !i.name || !(num(i.qty) > 0));
+      if (bad) { UI.toast(bad.name ? 'ใส่จำนวนของ ' + bad.name : 'ใส่ชื่อสินค้าให้ครบ', 'warn'); return false; }
+      const date = el.querySelector('#odDate').value; if (!date) { UI.toast('เลือกวันรับ', 'warn'); return false; }
+      const c = upsertCustomer(name, phone);
+      const units = db.orderSettings.units;
+      const outItems = items.map((i, k) => {
+        const prev = o && o.items[k];
+        const prod = A.findProduct ? A.findProduct(i.name) : null;
+        if (i.unit && !units.includes(i.unit)) units.push(i.unit);
+        return { id: (prev && prev.name === i.name && prev.id) || A.uid(), productId: prod ? prod.id : null, name: i.name, qty: num(i.qty), unit: i.unit, note: '' };
+      });
+      const pay = (el.querySelector('[data-pay] button.on') || {}).dataset;
+      const fields = { customerId: c.id, customer: { name, phone: c.phone || phone }, items: outItems, pickupDate: date,
+        pickupTime: el.querySelector('#odTime').value, pickupTimeEnd: el.querySelector('#odTimeEnd').value,
+        payment: (pay && pay.v) || 'cash', paid: el.querySelector('#odPaid').checked, note: el.querySelector('#odNote').value.trim() };
+      if (isNew) {
+        const no = db.orderSettings.nextNo++;
+        const rec = Object.assign({ id: A.uid(), no, status: 'pending', location: '', rescheduled: 0, history: [], stockDeducted: false, createdAt: now() }, fields);
+        log(rec, 'create', 'สร้างออเดอร์'); db.orders.push(rec);
+        A.save(); S.view = date === t ? 'today' : date === A.addDays(t, 1) ? 'tomorrow' : 'cal'; S.day = date; S.month = date.slice(0, 7);
+        refresh(); UI.toast('บันทึกออเดอร์ #' + no + ' แล้ว');
+      } else {
+        const moved = o.pickupDate !== fields.pickupDate || o.pickupTime !== fields.pickupTime;
+        if (moved) { o.rescheduled = (o.rescheduled || 0) + 1; o.reminded = ''; log(o, 'reschedule', 'เลื่อนจาก ' + dayName(o.pickupDate) + ' ' + timeText(o) + ' เป็น ' + dayName(fields.pickupDate) + ' ' + (fields.pickupTime || 'ไม่ระบุเวลา')); }
+        Object.assign(o, fields); log(o, 'edit', 'แก้ไขออเดอร์');
+        A.save(); refresh(); UI.toast('บันทึกแล้ว');
+      }
+    }
+  }
+
+  /* ---------- เตือนก่อนถึงเวลารับ (ขณะเปิดแอป) ---------- */
+  function upcoming() {
+    const t = A.todayStr(), hm = nowHM(), mins = s => { const [h, m] = s.split(':').map(Number); return h * 60 + m; };
+    const lead = ensure().orderSettings.remindMin || 30;
+    return ordersOn(t).filter(o => isOpen(o) && o.pickupTime && mins(o.pickupTime) - mins(hm) <= lead && mins(o.pickupTime) - mins(hm) >= -5);
+  }
+  function remindTick() {
+    const list = upcoming().filter(o => o.reminded !== o.pickupDate + o.pickupTime);
+    if (!list.length) return;
+    list.forEach(o => { o.reminded = o.pickupDate + o.pickupTime; });
+    A.save(); refresh();
+    const o = list[0];
+    try { navigator.vibrate && navigator.vibrate([80, 60, 80]); } catch (x) {}
+    UI.toast(`ใกล้เวลารับ ${o.pickupTime} · ${o.customer.name}${o.status === 'pending' ? ' (ยังไม่จัด!)' : o.location ? ' · ' + o.location : ''}`, 'bell');
+  }
+  setInterval(remindTick, 60000); setTimeout(remindTick, 3000);
+  document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') setTimeout(remindTick, 800); });
+
+  /* ---------- สไตล์ ---------- */
+  const css = document.createElement('style');
+  css.textContent = `
+  .od-row{align-items:flex-start}
+  .od-time{flex:none;width:48px;display:flex;flex-direction:column;align-items:flex-start;padding-top:2px;font-variant-numeric:tabular-nums}
+  .od-time b{font-size:16px}.od-time span{font-size:12.5px;color:var(--muted)}
+  .od-no{font-size:13px;color:var(--muted);font-weight:400}
+  .od-items{white-space:normal;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical}
+  .od-pills{display:flex;flex-direction:column;gap:4px;align-items:flex-end;flex:none}
+  .od-total{font-size:20px;font-weight:700;font-variant-numeric:tabular-nums;white-space:nowrap}.od-total small{font-size:13px;font-weight:500;color:var(--muted)}
+  .od-cal{padding:8px 10px 10px}
+  .od-cal-h{display:flex;align-items:center;justify-content:space-between;margin-bottom:6px}.od-cal-h .nav-btn{font-size:24px;min-width:44px}
+  .od-grid{display:grid;grid-template-columns:repeat(7,1fr);gap:4px}
+  .od-wd span{text-align:center;font-size:12px;color:var(--muted);padding:2px 0}
+  .od-day{position:relative;border:0;background:none;border-radius:10px;min-height:44px;display:flex;flex-direction:column;align-items:center;justify-content:flex-start;padding:5px 0 3px;font-size:15px;color:var(--text);cursor:pointer;font-variant-numeric:tabular-nums}
+  .od-day.today span{color:var(--accent);font-weight:700}
+  .od-day.sel{background:var(--accent);color:#fff}.od-day.sel span{color:#fff}
+  .od-day i{font-style:normal;font-size:11px;font-weight:700;min-width:18px;padding:0 5px;border-radius:9px;margin-top:2px;line-height:16px}
+  .od-day i.open{background:var(--amber-bg);color:var(--amber)}.od-day i.late{background:var(--red-bg);color:var(--red)}.od-day i.done{background:var(--green-bg);color:var(--green)}
+  .od-day.sel i{background:rgba(255,255,255,.25);color:#fff}
+  .od-item{display:grid;grid-template-columns:1fr 72px 76px 30px;gap:6px;align-items:center;padding:8px 12px 0 16px}
+  .od-item input{width:100%;min-width:0;border:0;border-radius:9px;background:var(--fill);padding:9px 10px;font-size:16px;outline:none;-webkit-appearance:none;appearance:none}
+  .od-idel{border:0;background:none;color:var(--muted);font-size:16px;width:32px;height:36px;cursor:pointer}
+  .od-check{display:flex;align-items:center;gap:8px;font-size:16px;padding:4px 0}
+  .od-check input{width:20px!important;height:20px;min-height:0!important;-webkit-appearance:checkbox!important;appearance:auto!important}
+  .chip.on{background:var(--accent);color:#fff}
+  @media (max-width:420px){.od-item{grid-template-columns:1fr 60px 66px 26px;padding-left:12px}}
+  `;
+  document.head.appendChild(css);
+
+  /* ---------- ต่อเข้ากับแอปหลัก ---------- */
+  A.addTab('orders', 'ออเดอร์ลูกค้า', sec, render, {
+    short: 'ออเดอร์', title: 'ออเดอร์ลูกค้า', icon: ICON, color: 'ic-purple',
+    badge: () => { const t = A.todayStr(); return ensure().orders.filter(o => isOpen(o) && o.pickupDate <= t).length; },
+  });
+  A.addGo('orders-today', () => { S.view = 'today'; render(); A.openApp('orders'); });
+  A.addGo('orders-tomorrow', () => { S.view = 'tomorrow'; render(); A.openApp('orders'); });
+  A.addWidget && A.addWidget(() => {
+    const t = A.todayStr(), list = ordersOn(t), open = list.filter(isOpen), late = ensure().orders.filter(overdue).length;
+    const li = (a, b, cls = '') => `<li><span>${a}</span><span class="${cls}">${b}</span></li>`;
+    return `<button class="widget" data-go="orders-today"><div class="wh"><span class="ico ic-purple">${ICON}</span>ออเดอร์วันนี้</div>
+      <div class="big ${late ? 'red-t' : open.length ? 'amber-t' : 'green-t'}">${open.length}</div>
+      <div class="cap">${late ? 'เลยนัด ' + late + ' · ' : ''}${list.length ? 'รอรับ ' + open.length + ' จาก ' + list.length : 'ไม่มีนัดรับวันนี้'}</div>
+      ${open.length ? `<ul class="wl">${open.slice(0, 3).map(o => li(esc((o.pickupTime || '—') + ' ' + o.customer.name), ST[o.status].t, o.status === 'pending' ? 'amber-t' : '')).join('')}</ul>` : ''}</button>`;
+  });
+  A.addAlerts && A.addAlerts(() => {
+    const db = ensure(), t = A.todayStr(), late = db.orders.filter(overdue), soon = upcoming(), pend = ordersOn(t).filter(o => o.status === 'pending');
+    const tm = ordersOn(A.addDays(t, 1)).filter(isOpen);
+    return [
+      late.length && { t: `ออเดอร์เลยนัด ${late.length} รายการ`, s: 'ยังไม่มารับ ของอาจค้างในห้องเย็น', ic: 'ic-red', icon: ICON, go: 'orders-today' },
+      soon.length && { t: `ใกล้เวลารับ ${soon.length} ออเดอร์`, s: soon.slice(0, 2).map(o => o.pickupTime + ' ' + o.customer.name).join(', '), ic: 'ic-purple', icon: ICON, go: 'orders-today' },
+      pend.length && { t: `วันนี้ยังไม่จัด ${pend.length} ออเดอร์`, ic: 'ic-orange', icon: ICON, go: 'orders-today' },
+      tm.length && { t: `พรุ่งนี้มีนัดรับ ${tm.length} ออเดอร์`, s: 'ดูของที่ต้องเตรียม', ic: 'ic-blue', icon: ICON, go: 'orders-tomorrow' },
+    ];
+  });
+
+  // ให้ส่วนอื่น/ส่วนขยายในอนาคตใช้ได้ (ข้อ 5 ตัดสต็อก, ข้อ 6 ใบปะหน้า)
+  window.StoreOrders = { ensure, ordersOn, prepSummary, orderText, setStatus, upsertCustomer, STATUS: ST };
 })();
 
 </script>
